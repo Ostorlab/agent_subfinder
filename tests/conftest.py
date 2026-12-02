@@ -105,8 +105,8 @@ def active_enumeration_subfinder() -> subfinder_agent.SubfinderAgent:
 
 
 @pytest.fixture
-def appcards_subfinder_agent() -> subfinder_agent.SubfinderAgent:
-    """Subfinder agent of an AppCards scan."""
+def assets_subfinder_agent() -> subfinder_agent.SubfinderAgent:
+    """Subfinder agent that emits each subdomain as an asset."""
     with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
         definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
         settings = runtime_definitions.AgentSettings(
@@ -115,7 +115,7 @@ def appcards_subfinder_agent() -> subfinder_agent.SubfinderAgent:
             bus_exchange_topic="NA",
             args=[
                 utils_definitions.Arg(
-                    name="appcards_scan",
+                    name="emit_subdomains_as_assets",
                     type="boolean",
                     value=json.dumps(True).encode(),
                 ),
@@ -127,8 +127,8 @@ def appcards_subfinder_agent() -> subfinder_agent.SubfinderAgent:
 
 
 @pytest.fixture
-def appcards_subfinder_agent_max_subdomains() -> subfinder_agent.SubfinderAgent:
-    """Subfinder agent of an AppCards scan that keeps at most 2 subdomains."""
+def grouped_subfinder_agent() -> subfinder_agent.SubfinderAgent:
+    """Subfinder agent that emits the subdomains in one fingerprint message."""
     with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
         definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
         settings = runtime_definitions.AgentSettings(
@@ -137,9 +137,31 @@ def appcards_subfinder_agent_max_subdomains() -> subfinder_agent.SubfinderAgent:
             bus_exchange_topic="NA",
             args=[
                 utils_definitions.Arg(
-                    name="appcards_scan",
+                    name="emit_subdomains_as_assets",
                     type="boolean",
-                    value=json.dumps(True).encode(),
+                    value=json.dumps(False).encode(),
+                ),
+            ],
+            healthcheck_port=random.randint(5000, 6000),
+            redis_url="redis://guest:guest@localhost:6379",
+        )
+        return subfinder_agent.SubfinderAgent(definition, settings)
+
+
+@pytest.fixture
+def grouped_subfinder_agent_max_subdomains() -> subfinder_agent.SubfinderAgent:
+    """Subfinder agent that emits at most 2 subdomains in one fingerprint message."""
+    with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
+        definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
+        settings = runtime_definitions.AgentSettings(
+            key="agent/ostorlab/subfinder",
+            bus_url="NA",
+            bus_exchange_topic="NA",
+            args=[
+                utils_definitions.Arg(
+                    name="emit_subdomains_as_assets",
+                    type="boolean",
+                    value=json.dumps(False).encode(),
                 ),
                 utils_definitions.Arg(
                     name="max_subdomains", type="int", value=json.dumps(2).encode()

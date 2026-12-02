@@ -241,8 +241,29 @@ def testUpdateProvidersApiKeys_whenApiKeyIsWhitespaceOnly_skipsProvider(
     add_provider_key_mock.assert_not_called()
 
 
-def testAgentSubfinder_whenAppcardsScan_emitsOneSubdomainsMessageOfTheScannedName(
-    appcards_subfinder_agent: sub_agent.SubfinderAgent,
+def testAgentSubfinder_whenAsAssets_emitsOneAssetPerSubdomainOfTheRegistrableDomain(
+    assets_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    www_domain_message: message.Message,
+    domain_message: message.Message,
+) -> None:
+    del agent_persist_mock
+    subfinder_output = ["a.somedomain.com", "b.somedomain.com"]
+    mocker.patch("agent.subfinder.SubFinder.discover", return_value=subfinder_output)
+
+    assets_subfinder_agent.process(www_domain_message)
+    assets_subfinder_agent.process(domain_message)
+
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name", "a.somedomain.com"),
+        ("v3.asset.domain_name", "b.somedomain.com"),
+    ]
+
+
+def testAgentSubfinder_whenNotAsAssets_emitsOneSubdomainsMessageOfTheScannedName(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     mocker: plugin.MockerFixture,
@@ -258,7 +279,7 @@ def testAgentSubfinder_whenAppcardsScan_emitsOneSubdomainsMessageOfTheScannedNam
     ]
     mocker.patch("agent.subfinder.SubFinder.discover", return_value=subfinder_output)
 
-    appcards_subfinder_agent.process(www_domain_message)
+    grouped_subfinder_agent.process(www_domain_message)
 
     assert len(agent_mock) == 1
     assert agent_mock[0].selector == "v3.fingerprint.domain_name.subdomains"
@@ -269,8 +290,8 @@ def testAgentSubfinder_whenAppcardsScan_emitsOneSubdomainsMessageOfTheScannedNam
     ]
 
 
-def testAgentSubfinder_whenAppcardsScan_looksUpTheScannedName(
-    appcards_subfinder_agent: sub_agent.SubfinderAgent,
+def testAgentSubfinder_whenNotAsAssets_looksUpTheScannedName(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     mocker: plugin.MockerFixture,
@@ -279,14 +300,14 @@ def testAgentSubfinder_whenAppcardsScan_looksUpTheScannedName(
     del agent_persist_mock, agent_mock
     run_command_mock = mocker.patch("subprocess.run", return_value=None)
 
-    appcards_subfinder_agent.process(www_domain_message)
+    grouped_subfinder_agent.process(www_domain_message)
 
     subfinder_args = run_command_mock.call_args_list[0].kwargs["args"]
     assert subfinder_args[subfinder_args.index("-d") + 1] == "www.somedomain.com"
 
 
-def testAgentSubfinder_whenAppcardsScanFindsNamesOutsideTheDomain_dropsThem(
-    appcards_subfinder_agent: sub_agent.SubfinderAgent,
+def testAgentSubfinder_whenNotAsAssetsFindsNamesOutsideTheDomain_dropsThem(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     mocker: plugin.MockerFixture,
@@ -301,13 +322,13 @@ def testAgentSubfinder_whenAppcardsScanFindsNamesOutsideTheDomain_dropsThem(
     ]
     mocker.patch("agent.subfinder.SubFinder.discover", return_value=subfinder_output)
 
-    appcards_subfinder_agent.process(domain_message)
+    grouped_subfinder_agent.process(domain_message)
 
     assert agent_mock[0].data["subdomains"] == ["a.somedomain.com"]
 
 
-def testAgentSubfinder_whenAppcardsScanAndMaxSubdomainsSet_capsTheSortedList(
-    appcards_subfinder_agent_max_subdomains: sub_agent.SubfinderAgent,
+def testAgentSubfinder_whenNotAsAssetsAndMaxSubdomainsSet_capsTheSortedList(
+    grouped_subfinder_agent_max_subdomains: sub_agent.SubfinderAgent,
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     mocker: plugin.MockerFixture,
@@ -317,14 +338,14 @@ def testAgentSubfinder_whenAppcardsScanAndMaxSubdomainsSet_capsTheSortedList(
     subfinder_output = ["c.somedomain.com", "b.somedomain.com", "a.somedomain.com"]
     mocker.patch("agent.subfinder.SubFinder.discover", return_value=subfinder_output)
 
-    appcards_subfinder_agent_max_subdomains.process(domain_message)
+    grouped_subfinder_agent_max_subdomains.process(domain_message)
 
     assert len(agent_mock) == 1
     assert agent_mock[0].data["subdomains"] == ["a.somedomain.com", "b.somedomain.com"]
 
 
-def testAgentSubfinder_whenAppcardsScanFindsNothing_emitsTheDomainWithNoSubdomain(
-    appcards_subfinder_agent: sub_agent.SubfinderAgent,
+def testAgentSubfinder_whenNotAsAssetsFindsNothing_emitsTheDomainWithNoSubdomain(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     mocker: plugin.MockerFixture,
@@ -333,14 +354,14 @@ def testAgentSubfinder_whenAppcardsScanFindsNothing_emitsTheDomainWithNoSubdomai
     del agent_persist_mock
     mocker.patch("agent.subfinder.SubFinder.discover", return_value=[])
 
-    appcards_subfinder_agent.process(domain_message)
+    grouped_subfinder_agent.process(domain_message)
 
     assert len(agent_mock) == 1
     assert agent_mock[0].data == {"name": "somedomain.com"}
 
 
-def testAgentSubfinder_whenAppcardsScanReceivesTheSameNameAgain_skipsIt(
-    appcards_subfinder_agent: sub_agent.SubfinderAgent,
+def testAgentSubfinder_whenNotAsAssetsReceivesTheSameNameAgain_skipsIt(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     mocker: plugin.MockerFixture,
@@ -351,15 +372,15 @@ def testAgentSubfinder_whenAppcardsScanReceivesTheSameNameAgain_skipsIt(
         "agent.subfinder.SubFinder.discover", return_value=["a.www.somedomain.com"]
     )
 
-    appcards_subfinder_agent.process(www_domain_message)
-    appcards_subfinder_agent.process(www_domain_message)
+    grouped_subfinder_agent.process(www_domain_message)
+    grouped_subfinder_agent.process(www_domain_message)
 
     assert discover_mock.call_count == 1
     assert len(agent_mock) == 1
 
 
-def testAgentSubfinder_whenAppcardsScanReceivesASubdomainAndItsDomain_looksUpEach(
-    appcards_subfinder_agent: sub_agent.SubfinderAgent,
+def testAgentSubfinder_whenNotAsAssetsReceivesASubdomainAndItsDomain_looksUpEach(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     mocker: plugin.MockerFixture,
@@ -372,8 +393,8 @@ def testAgentSubfinder_whenAppcardsScanReceivesASubdomainAndItsDomain_looksUpEac
         return_value=["a.somedomain.com", "a.www.somedomain.com"],
     )
 
-    appcards_subfinder_agent.process(www_domain_message)
-    appcards_subfinder_agent.process(domain_message)
+    grouped_subfinder_agent.process(www_domain_message)
+    grouped_subfinder_agent.process(domain_message)
 
     assert [(m.data["name"], m.data["subdomains"]) for m in agent_mock] == [
         ("www.somedomain.com", ["a.www.somedomain.com"]),

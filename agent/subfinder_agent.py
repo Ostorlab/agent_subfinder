@@ -46,7 +46,9 @@ class SubfinderAgent(agent.Agent, agent_persist_mixin.AgentPersistMixin):
 
         self._use_all_sources: bool = self.args.get("use_all_sources") or False
         self._active_only: bool = self.args.get("active_only") or False
-        self._appcards_scan: bool = self.args.get("appcards_scan") is True
+        self._emit_subdomains_as_assets: bool = (
+            self.args.get("emit_subdomains_as_assets") is not False
+        )
         agent_persist_mixin.AgentPersistMixin.__init__(self, agent_settings)
 
     def update_providers_api_keys(self, args: dict[str, str | None]) -> None:
@@ -93,7 +95,7 @@ class SubfinderAgent(agent.Agent, agent_persist_mixin.AgentPersistMixin):
         if canonalized_domain is None:
             return
 
-        if self._appcards_scan is True:
+        if self._emit_subdomains_as_assets is False:
             host = canonalized_domain.parsed_url.hostname
             if host is not None:
                 self._emit_subdomains(host)
