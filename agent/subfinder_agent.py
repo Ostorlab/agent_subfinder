@@ -46,6 +46,7 @@ class SubfinderAgent(agent.Agent, agent_persist_mixin.AgentPersistMixin):
 
         self._use_all_sources: bool = self.args.get("use_all_sources") or False
         self._active_only: bool = self.args.get("active_only") or False
+        self._excluded_sources: list[str] = self.args.get("excluded_sources") or []
         self._emit_subdomains_as_assets: bool = (
             self.args.get("emit_subdomains_as_assets") is not False
         )
@@ -105,7 +106,9 @@ class SubfinderAgent(agent.Agent, agent_persist_mixin.AgentPersistMixin):
 
         if self.set_add(agent_config.STORAGE_NAME, canonalized_domain) is True:
             with subfinder.SubFinder(
-                use_all_sources=self._use_all_sources, active_only=self._active_only
+                use_all_sources=self._use_all_sources,
+                active_only=self._active_only,
+                excluded_sources=self._excluded_sources,
             ) as subfinder_handler:
                 sub_domains = subfinder_handler.discover(domain_name)
 
@@ -125,7 +128,9 @@ class SubfinderAgent(agent.Agent, agent_persist_mixin.AgentPersistMixin):
             logger.info("%s has already been processed. skipping for now.", domain)
             return
         with subfinder.SubFinder(
-            use_all_sources=self._use_all_sources, active_only=self._active_only
+            use_all_sources=self._use_all_sources,
+            active_only=self._active_only,
+            excluded_sources=self._excluded_sources,
         ) as subfinder_handler:
             subdomains = _subdomains_of(domain, subfinder_handler.discover(domain))
         max_subdomains = self.args.get("max_subdomains")

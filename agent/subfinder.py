@@ -4,6 +4,7 @@ import io
 import logging
 import subprocess
 import tempfile
+from collections.abc import Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -12,11 +13,15 @@ class SubFinder:
     """Class responsible for executing & processing output of the Subfinder discovery tool."""
 
     def __init__(
-        self, use_all_sources: bool = False, active_only: bool = False
+        self,
+        use_all_sources: bool = False,
+        active_only: bool = False,
+        excluded_sources: Sequence[str] = (),
     ) -> None:
         """Initializes the Subfinder wrapper."""
         self._use_all_sources = use_all_sources
         self._active_only = active_only
+        self._excluded_sources = excluded_sources
 
     _output_file = None
 
@@ -29,11 +34,13 @@ class SubFinder:
     def _subdomain_discovery(self, domain: str, output_file: io.TextIOWrapper) -> None:
         """Runs the subfinder command."""
         logger.info("starting subdomain discovery for %s", domain)
-        command = ["subfinder", "-d", domain, "-o", output_file.name]
+        command = ["subfinder", "-d", domain, "-o", output_file.name, "-duc"]
         if self._use_all_sources is True:
             command.append("-all")
         if self._active_only is True:
             command.append("-active")
+        if len(self._excluded_sources) > 0:
+            command.extend(["-es", ",".join(self._excluded_sources)])
 
         subprocess.run(args=command, check=True)
 
