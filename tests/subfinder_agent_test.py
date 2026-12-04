@@ -400,3 +400,62 @@ def testAgentSubfinder_whenNotAsAssetsReceivesASubdomainAndItsDomain_looksUpEach
         ("www.somedomain.com", ["a.www.somedomain.com"]),
         ("somedomain.com", ["a.somedomain.com", "a.www.somedomain.com"]),
     ]
+
+
+def testAgentSubfinder_whenExcludedSourcesSet_doesNotQueryThem(
+    excluded_sources_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+) -> None:
+    del agent_persist_mock
+    run_command_mock = mocker.patch("subprocess.run", return_value=None)
+
+    excluded_sources_subfinder_agent.process(message=domain_message)
+
+    subfinder_args = run_command_mock.call_args_list[0].kwargs["args"]
+    assert subfinder_args[subfinder_args.index("-es") + 1] == "leakix,reconeer"
+
+
+def testAgentSubfinder_whenNotAsAssetsAndExcludedSourcesSet_doesNotQueryThem(
+    grouped_excluded_sources_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+) -> None:
+    del agent_persist_mock, agent_mock
+    run_command_mock = mocker.patch("subprocess.run", return_value=None)
+
+    grouped_excluded_sources_subfinder_agent.process(domain_message)
+
+    subfinder_args = run_command_mock.call_args_list[0].kwargs["args"]
+    assert subfinder_args[subfinder_args.index("-es") + 1] == "leakix,reconeer"
+
+
+def testAgentSubfinder_whenExcludedSourcesNotSet_queriesEverySource(
+    subfinder_agent: sub_agent.SubfinderAgent,
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+) -> None:
+    del agent_persist_mock
+    run_command_mock = mocker.patch("subprocess.run", return_value=None)
+
+    subfinder_agent.process(message=domain_message)
+
+    assert "-es" not in run_command_mock.call_args_list[0].kwargs["args"]
+
+
+def testAgentSubfinder_whenRun_skipsTheUpdateCheck(
+    subfinder_agent: sub_agent.SubfinderAgent,
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+) -> None:
+    del agent_persist_mock
+    run_command_mock = mocker.patch("subprocess.run", return_value=None)
+
+    subfinder_agent.process(message=domain_message)
+
+    assert "-duc" in run_command_mock.call_args_list[0].kwargs["args"]

@@ -174,6 +174,55 @@ def grouped_subfinder_agent_max_subdomains() -> subfinder_agent.SubfinderAgent:
 
 
 @pytest.fixture
+def excluded_sources_subfinder_agent() -> subfinder_agent.SubfinderAgent:
+    """Subfinder agent that does not query the `leakix` and `reconeer` sources."""
+    with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
+        definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
+        settings = runtime_definitions.AgentSettings(
+            key="agent/ostorlab/subfinder",
+            bus_url="NA",
+            bus_exchange_topic="NA",
+            args=[
+                utils_definitions.Arg(
+                    name="excluded_sources",
+                    type="array",
+                    value=json.dumps(["leakix", "reconeer"]).encode(),
+                ),
+            ],
+            healthcheck_port=random.randint(5000, 6000),
+            redis_url="redis://guest:guest@localhost:6379",
+        )
+        return subfinder_agent.SubfinderAgent(definition, settings)
+
+
+@pytest.fixture
+def grouped_excluded_sources_subfinder_agent() -> subfinder_agent.SubfinderAgent:
+    """Subfinder agent that emits one fingerprint message and does not query `leakix` and `reconeer`."""
+    with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
+        definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
+        settings = runtime_definitions.AgentSettings(
+            key="agent/ostorlab/subfinder",
+            bus_url="NA",
+            bus_exchange_topic="NA",
+            args=[
+                utils_definitions.Arg(
+                    name="emit_subdomains_as_assets",
+                    type="boolean",
+                    value=json.dumps(False).encode(),
+                ),
+                utils_definitions.Arg(
+                    name="excluded_sources",
+                    type="array",
+                    value=json.dumps(["leakix", "reconeer"]).encode(),
+                ),
+            ],
+            healthcheck_port=random.randint(5000, 6000),
+            redis_url="redis://guest:guest@localhost:6379",
+        )
+        return subfinder_agent.SubfinderAgent(definition, settings)
+
+
+@pytest.fixture
 def domain_message() -> message.Message:
     return message.Message.from_data(
         selector="v3.asset.domain_name", data={"name": "somedomain.com"}
