@@ -2,3 +2,4 @@ ostorlab[agent]
 rich
 tld
 ruamel.yaml
+requests

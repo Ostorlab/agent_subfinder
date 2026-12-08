@@ -1,8 +1,14 @@
 """Unittests for the Subfinder Agent."""
 
+import subprocess
+from collections.abc import Callable
+
+import pytest
+import requests
 from ostorlab.agent.message import message
 from pytest_mock import plugin
 
+from agent import config as agent_config
 from agent import subfinder_agent as sub_agent
 
 
@@ -350,14 +356,222 @@ def testAgentSubfinder_whenNotAsAssetsFindsNothing_emitsTheDomainWithNoSubdomain
     agent_persist_mock: dict[str | bytes, str | bytes],
     mocker: plugin.MockerFixture,
     domain_message: message.Message,
+    thc_response: Callable[[int, bytes], requests.Response],
 ) -> None:
+    """Subfinder finds nothing and thc confirms it holds no record of the domain: the empty answer is emitted."""
     del agent_persist_mock
     mocker.patch("agent.subfinder.SubFinder.discover", return_value=[])
+    post_mock = mocker.patch(
+        "agent.thc.requests.post",
+        return_value=thc_response(200, b'{"matching_records":0,"domains":[]}'),
+    )
+
+    grouped_subfinder_agent.process(domain_message)
+
+    assert len(agent_mock) == 1
+    assert agent_mock[0].selector == "v3.fingerprint.domain_name.subdomains"
+    assert agent_mock[0].data == {"name": "somedomain.com"}
+    post_mock.assert_called_once()
+    assert post_mock.call_args.kwargs["json"]["domain"] == "somedomain.com"
+    assert (
+        grouped_subfinder_agent.set_is_member(
+            agent_config.STORAGE_NAME, "somedomain.com"
+        )
+        is True
+    )
+
+
+def testAgentSubfinder_whenNotAsAssetsFindsNothingButThcHoldsRecords_emitsNothingAndDoesNotMarkTheDomain(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+    thc_response: Callable[[int, bytes], requests.Response],
+) -> None:
+    """Subfinder is throttled by thc: it finds nothing while thc holds records. The empty answer is not emitted, and
+    the domain is not marked as processed so that the next request looks it up again."""
+    del agent_persist_mock
+    mocker.patch("agent.subfinder.SubFinder.discover", return_value=[])
+    mocker.patch(
+        "agent.thc.requests.post",
+        return_value=thc_response(200, b'{"matching_records":800}'),
+    )
+    logger_warning_mock = mocker.patch("agent.subfinder_agent.logger.warning")
+
+    grouped_subfinder_agent.process(domain_message)
+
+    assert len(agent_mock) == 0
+    assert (
+        grouped_subfinder_agent.set_is_member(
+            agent_config.STORAGE_NAME, "somedomain.com"
+        )
+        is False
+    )
+    logger_warning_mock.assert_called_once()
+    assert "800" in str(logger_warning_mock.call_args)
+
+
+@pytest.mark.parametrize(
+    "thc_answer",
+    [
+        pytest.param(requests.exceptions.Timeout("timed out"), id="timeout"),
+        pytest.param(
+            requests.exceptions.ConnectionError("refused"), id="connection-error"
+        ),
+        pytest.param((429, b"{}"), id="throttled"),
+        pytest.param(
+            (400, b'{"status":"error","error":"invalid domain"}'), id="http-error"
+        ),
+        pytest.param((200, b"<html>"), id="invalid-json"),
+        pytest.param((200, b'{"domains":[]}'), id="missing-field"),
+    ],
+)
+def testAgentSubfinder_whenNotAsAssetsFindsNothingAndThcDoesNotConfirm_emitsNothingAndDoesNotMarkTheDomain(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+    thc_response: Callable[[int, bytes], requests.Response],
+    thc_answer: requests.exceptions.RequestException | tuple[int, bytes],
+) -> None:
+    """The request to thc fails, or its answer holds no count: the empty answer is not confirmed."""
+    del agent_persist_mock
+    mocker.patch("agent.subfinder.SubFinder.discover", return_value=[])
+    if isinstance(thc_answer, tuple):
+        mocker.patch("agent.thc.requests.post", return_value=thc_response(*thc_answer))
+    else:
+        mocker.patch("agent.thc.requests.post", side_effect=thc_answer)
+    logger_warning_mock = mocker.patch("agent.subfinder_agent.logger.warning")
+
+    grouped_subfinder_agent.process(domain_message)
+
+    assert len(agent_mock) == 0
+    assert (
+        grouped_subfinder_agent.set_is_member(
+            agent_config.STORAGE_NAME, "somedomain.com"
+        )
+        is False
+    )
+    logger_warning_mock.assert_called_once()
+    assert "thc could not confirm" in str(logger_warning_mock.call_args)
+
+
+def testAgentSubfinder_whenNotAsAssetsAnEmptyAnswerIsNotConfirmed_looksTheDomainUpAgainOnTheNextRequest(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+    thc_response: Callable[[int, bytes], requests.Response],
+) -> None:
+    del agent_persist_mock
+    discover_mock = mocker.patch(
+        "agent.subfinder.SubFinder.discover",
+        side_effect=[[], ["a.somedomain.com", "b.somedomain.com"]],
+    )
+    mocker.patch(
+        "agent.thc.requests.post",
+        return_value=thc_response(200, b'{"matching_records":2}'),
+    )
+
+    grouped_subfinder_agent.process(domain_message)
+    grouped_subfinder_agent.process(domain_message)
+
+    assert discover_mock.call_count == 2
+    assert len(agent_mock) == 1
+    assert agent_mock[0].data["subdomains"] == ["a.somedomain.com", "b.somedomain.com"]
+
+
+def testAgentSubfinder_whenNotAsAssetsFindsOnlyTheDomainItself_emitsTheEmptyListWithoutAskingThc(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+) -> None:
+    """Subfinder got data, even though the only name is the domain itself: its answer is trusted without thc."""
+    del agent_persist_mock
+    mocker.patch("agent.subfinder.SubFinder.discover", return_value=["somedomain.com"])
+    post_mock = mocker.patch("agent.thc.requests.post")
 
     grouped_subfinder_agent.process(domain_message)
 
     assert len(agent_mock) == 1
     assert agent_mock[0].data == {"name": "somedomain.com"}
+    post_mock.assert_not_called()
+
+
+def testAgentSubfinder_whenNotAsAssetsFindsSubdomains_doesNotAskThc(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+) -> None:
+    del agent_persist_mock
+    mocker.patch(
+        "agent.subfinder.SubFinder.discover",
+        return_value=["b.somedomain.com", "a.somedomain.com"],
+    )
+    post_mock = mocker.patch("agent.thc.requests.post")
+
+    grouped_subfinder_agent.process(domain_message)
+
+    assert len(agent_mock) == 1
+    assert agent_mock[0].data == {
+        "name": "somedomain.com",
+        "subdomains": ["a.somedomain.com", "b.somedomain.com"],
+    }
+    post_mock.assert_not_called()
+
+
+def testAgentSubfinder_whenNotAsAssetsSubfinderFails_doesNotMarkTheDomain(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+) -> None:
+    """A lookup that crashes emits nothing, the domain is looked up again by the next request."""
+    del agent_persist_mock
+    mocker.patch(
+        "agent.subfinder.SubFinder.discover",
+        side_effect=subprocess.CalledProcessError(1, "subfinder"),
+    )
+
+    with pytest.raises(subprocess.CalledProcessError):
+        grouped_subfinder_agent.process(domain_message)
+
+    assert len(agent_mock) == 0
+    assert (
+        grouped_subfinder_agent.set_is_member(
+            agent_config.STORAGE_NAME, "somedomain.com"
+        )
+        is False
+    )
+
+
+def testAgentSubfinder_whenNotAsAssetsAnotherReplicaMarkedTheDomainMeanwhile_emitsNothing(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+) -> None:
+    """The domain is emitted once: the replica that marks it first is the one that emits."""
+    del agent_persist_mock
+
+    def _discover(domain: str) -> list[str]:
+        grouped_subfinder_agent.set_add(agent_config.STORAGE_NAME, domain)
+        return ["a.somedomain.com"]
+
+    mocker.patch("agent.subfinder.SubFinder.discover", side_effect=_discover)
+
+    grouped_subfinder_agent.process(domain_message)
+
+    assert len(agent_mock) == 0
 
 
 def testAgentSubfinder_whenNotAsAssetsReceivesTheSameNameAgain_skipsIt(
@@ -459,3 +673,78 @@ def testAgentSubfinder_whenRun_skipsTheUpdateCheck(
     subfinder_agent.process(message=domain_message)
 
     assert "-duc" in run_command_mock.call_args_list[0].kwargs["args"]
+
+
+def testAgentSubfinder_whenMaxTimeMinutesSet_limitsTheEnumerationTime(
+    max_time_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+) -> None:
+    del agent_persist_mock
+    run_command_mock = mocker.patch("subprocess.run", return_value=None)
+
+    max_time_subfinder_agent.process(message=domain_message)
+
+    subfinder_args = run_command_mock.call_args_list[0].kwargs["args"]
+    assert subfinder_args[subfinder_args.index("-max-time") + 1] == "1"
+
+
+def testAgentSubfinder_whenNotAsAssetsAndMaxTimeMinutesSet_limitsTheEnumerationTime(
+    grouped_max_time_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+) -> None:
+    del agent_persist_mock, agent_mock
+    run_command_mock = mocker.patch("subprocess.run", return_value=None)
+
+    grouped_max_time_subfinder_agent.process(domain_message)
+
+    subfinder_args = run_command_mock.call_args_list[0].kwargs["args"]
+    assert subfinder_args[subfinder_args.index("-max-time") + 1] == "1"
+
+
+def testAgentSubfinder_whenMaxTimeMinutesNotSet_leavesTheTimeLimitToSubfinder(
+    subfinder_agent: sub_agent.SubfinderAgent,
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+) -> None:
+    del agent_persist_mock
+    run_command_mock = mocker.patch("subprocess.run", return_value=None)
+
+    subfinder_agent.process(message=domain_message)
+
+    assert "-max-time" not in run_command_mock.call_args_list[0].kwargs["args"]
+
+
+def testAgentSubfinder_whenNotAsAssetsAndMaxTimeMinutesNotSet_leavesTheTimeLimitToSubfinder(
+    grouped_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+) -> None:
+    del agent_persist_mock, agent_mock
+    run_command_mock = mocker.patch("subprocess.run", return_value=None)
+
+    grouped_subfinder_agent.process(domain_message)
+
+    assert "-max-time" not in run_command_mock.call_args_list[0].kwargs["args"]
+
+
+def testAgentSubfinder_whenMaxTimeMinutesIsBelowOneMinute_leavesTheTimeLimitToSubfinder(
+    zero_max_time_subfinder_agent: sub_agent.SubfinderAgent,
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    domain_message: message.Message,
+) -> None:
+    """Subfinder stops at once with a time limit of 0 minute, the argument is ignored."""
+    del agent_persist_mock
+    run_command_mock = mocker.patch("subprocess.run", return_value=None)
+
+    zero_max_time_subfinder_agent.process(message=domain_message)
+
+    assert "-max-time" not in run_command_mock.call_args_list[0].kwargs["args"]

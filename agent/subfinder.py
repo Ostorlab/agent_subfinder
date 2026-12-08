@@ -17,11 +17,21 @@ class SubFinder:
         use_all_sources: bool = False,
         active_only: bool = False,
         excluded_sources: Sequence[str] = (),
+        max_time_minutes: int | None = None,
     ) -> None:
-        """Initializes the Subfinder wrapper."""
+        """Initializes the Subfinder wrapper.
+
+        Args:
+            use_all_sources: Queries every source, not only the default ones.
+            active_only: Keeps only the subdomains that resolve.
+            excluded_sources: The sources Subfinder does not query.
+            max_time_minutes: Minutes after which Subfinder stops enumerating and returns what it found so far,
+                Subfinder's own limit applies when None.
+        """
         self._use_all_sources = use_all_sources
         self._active_only = active_only
         self._excluded_sources = excluded_sources
+        self._max_time_minutes = max_time_minutes
 
     _output_file = None
 
@@ -41,6 +51,8 @@ class SubFinder:
             command.append("-active")
         if len(self._excluded_sources) > 0:
             command.extend(["-es", ",".join(self._excluded_sources)])
+        if self._max_time_minutes is not None:
+            command.extend(["-max-time", str(self._max_time_minutes)])
 
         subprocess.run(args=command, check=True)
 
